@@ -25,6 +25,13 @@ jobs:
         run: |
           bash gradlew :patches:generatePatchesList --stacktrace
           bash gradlew :patches:buildAndroid --stacktrace
+      - name: Save verified bundle for local testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: secogram-preview
+          path: patches/build/release/
+          if-no-files-found: error
+          retention-days: 2
       - name: Unit tests
         run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
       - uses: actions/upload-artifact@v4
