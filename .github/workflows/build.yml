@@ -18,9 +18,19 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - name: Check missing metadata against Maven Central
+        run: |
+          set -eu
+          for item in org/bouncycastle/bc-jdk18on-bom/1.80.2/bc-jdk18on-bom-1.80.2.module com/google/guava/guava-parent/33.8.0-jre/guava-parent-33.8.0-jre.pom; do
+            url="https://repo.maven.apache.org/maven2/$item"
+            curl -fsS --retry 3 "$url" -o "$RUNNER_TEMP/file"
+            sha256sum "$RUNNER_TEMP/file"
+            echo "Central $item $(curl -fsS --retry 2 "$url.sha256")"
+          done
       - name: Build patch bundle
         run: |
-          bash gradlew :patches:generatePatchesList :patches:buildAndroid --stacktrace
+          bash gradlew :patches:generatePatchesList --stacktrace
+          bash gradlew :patches:buildAndroid --stacktrace
       - name: Unit tests
         run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
       - uses: actions/upload-artifact@v4
@@ -28,6 +38,7 @@ jobs:
         with:
           name: secogram-build
           path: |
+            build/reports/dependency-verification/
             patches/build/release/
             patches/build/reports/tests/
             extensions/instagram/build/reports/tests/
