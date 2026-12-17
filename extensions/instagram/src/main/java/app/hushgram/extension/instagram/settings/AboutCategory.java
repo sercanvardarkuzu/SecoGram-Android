@@ -45,6 +45,30 @@ final class AboutCategory {
                 L10n.isolate(Utils.getSourceBuildIdentity())));
         about.addPreference(mark(version, SettingsIcons.ABOUT));
 
+        if ("com.secogram.android".equals(context.getPackageName())) {
+            final String releases = "https://github.com/sercanvardarkuzu/SecoGram-Private-APK/releases";
+            final boolean turkish = "tr".equals(context.getResources().getConfiguration()
+                    .getLocales().get(0).getLanguage());
+            final String variant = android.os.Process.is64Bit() ? "ARM64" : "ARM32";
+            Preference updates = new Row(context);
+            updates.setKey("secogram_releases");
+            updates.setPersistent(false);
+            updates.setTitle(turkish ? "SecoGram güncellemeleri" : "SecoGram updates");
+            updates.setSummary((turkish ? "Yüklü sürüm: " : "Installed: ") + variant
+                    + (turkish ? " · GitHub’da sürümleri ve APK’ları görüntüle. Oturum açman gerekebilir."
+                               : " · View releases and APKs on GitHub. Sign-in may be required."));
+            updates.setOnPreferenceClickListener(p -> {
+                try {
+                    page.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(releases)));
+                } catch (ActivityNotFoundException | SecurityException missing) {
+                    Utils.showToastLong(L10n.t("No app can open this link."));
+                    Utils.showToastLong(releases);
+                }
+                return true;
+            });
+            about.addPreference(mark(updates, SettingsIcons.UPDATES));
+        }
+
         Preference source = new Row(context);
         source.setTitle(L10n.t("Source code and issues"));
         source.setSummary(SOURCE_ADDRESS);
