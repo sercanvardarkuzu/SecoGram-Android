@@ -1,0 +1,112 @@
+name: SecoGram HushGram sync
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/hushgram-sync.yml']
+permissions:
+  contents: read
+concurrency:
+  group: secogram-upstream
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      candidate: ${{ steps.sync.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream=SysAdminDoc/HushGram
+          tag=$(gh api "repos/$upstream/releases/latest" --jq .tag_name)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          git fetch --no-tags "https://github.com/$upstream.git" "refs/tags/$tag"
+          target=$(git rev-parse 'FETCH_HEAD^{commit}')
+          echo "HushGram $tag ($target)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if git merge-base --is-ancestor "$target" HEAD; then
+            echo "Already included in main" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          branch="sync/hushgram-$tag-$target"
+          if git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            echo "Existing candidate $branch" >> "$GITHUB_STEP_SUMMARY"
+            [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || exit 0
+            git checkout --detach "origin/$branch"
+            git merge-base --is-ancestor "$target" HEAD
+          else
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git switch -c "$branch"
+            if ! git merge --no-commit --no-ff "$target"; then
+              git diff --name-only --diff-filter=U >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Upstream conflict. Main is unchanged."
+              exit 1
+            fi
+            git restore --source=HEAD --staged --worktree -- .github
+            git commit -m "Merge HushGram $tag for SecoGram validation"
+          fi
+          src=patches/src/main/kotlin/app/morphe/patches/instagram/coexist/CloneNames.kt
+          grep -Fx 'internal const val DEFAULT_PACKAGE = "com.secogram.android"' "$src"
+          grep -Fx 'internal const val DEFAULT_LABEL = "SecoGram"' "$src"
+          if ! git show-ref --verify --quiet "refs/remotes/origin/$branch"; then
+            gh auth setup-git
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          echo "candidate=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "https://github.com/$GITHUB_REPOSITORY/compare/main...$branch" >> "$GITHUB_STEP_SUMMARY"
+          if ! gh pr create --draft --base main --head "$branch" --title "SecoGram • HushGram $tag" --body "Test ve uyumluluk kontrolü: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. APK imzalanmadı. Birleştirmeden önce testleri ve Instagram sürümünü kontrol edin." >> "$GITHUB_STEP_SUMMARY"; then
+            echo "::warning::Check existing PR or open the comparison link in the summary."
+          fi
+  test:
+    needs: check
+    if: needs.check.outputs.candidate != ''
+    permissions:
+      contents: read
+      packages: read
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.candidate }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and verify patch bundle
+        run: |
+          bash gradlew :patches:generatePatchesList --stacktrace
+          bash gradlew :patches:buildAndroid --stacktrace
+      - name: Unit tests
+        run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: secogram-candidate
+          path: |
+            patches/build/release/
+            patches-list.json
+            build/reports/dependency-verification/
+            patches/build/reports/tests/
+            extensions/instagram/build/reports/tests/
