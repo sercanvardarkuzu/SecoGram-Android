@@ -1,0 +1,33 @@
+name: SecoGram build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build patch bundle
+        run: |
+          bash gradlew :patches:generatePatchesList :patches:buildAndroid --stacktrace
+      - name: Unit tests
+        run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: secogram-build
+          path: |
+            patches/build/release/
+            patches/build/reports/tests/
+            extensions/instagram/build/reports/tests/
