@@ -194,5 +194,16 @@ internal fun renameManifest(manifest: Document, clone: String, label: String): M
             hosts++
         }
     }
+    if (clone == "com.secogram.android") {
+        root.insertBefore(manifest.createElement("uses-permission").apply {
+            setAttribute(NAME, "android.permission.REQUEST_INSTALL_PACKAGES")
+        }, application)
+        application.appendChild(manifest.createElement("provider").apply {
+            setAttribute(NAME, "app.hushgram.extension.instagram.settings.SecoUpdates")
+            setAttribute(AUTHORITIES, "$clone.updates")
+            setAttribute("android:exported", "false")
+            setAttribute("android:grantUriPermissions", "true")
+        })
+    }
     return ManifestRename(labels, authorities, permissions, permissionUses, affinities, categories, hosts, processes, classNames)
 }

@@ -539,6 +539,7 @@ public final class SettingsEntry {
         public void onActivityResumed(Activity activity) {
             resumed = new WeakReference<>(activity);
             SaveLeftovers.showInterrupted(activity);
+            SecoUpdates.resume(activity);
             sayWhyPaused();
             followToFront(activity);
             if (openPending) openWhenSettled(activity);
