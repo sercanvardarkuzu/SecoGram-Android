@@ -1,0 +1,8 @@
+allprojects {
+    tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+        if (path == ':extensions:instagram:testDebugUnitTest') {
+            ignoreFailures = true
+            reports.junitXml.required.set(true)
+        }
+    }
+}

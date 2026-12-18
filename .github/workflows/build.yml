@@ -33,7 +33,10 @@ jobs:
           if-no-files-found: error
           retention-days: 2
       - name: Unit tests
-        run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+        run: |
+          set -euo pipefail
+          bash gradlew -I .github/secogram/known.gradle :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+          python .github/secogram/verify.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -43,3 +46,4 @@ jobs:
             patches/build/release/
             patches/build/reports/tests/
             extensions/instagram/build/reports/tests/
+            extensions/instagram/build/test-results/testDebugUnitTest/TEST-*.xml

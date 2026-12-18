@@ -150,7 +150,10 @@ jobs:
           bash gradlew :patches:generatePatchesList --stacktrace
           bash gradlew :patches:buildAndroid --stacktrace
       - name: Unit tests
-        run: bash gradlew :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+        run: |
+          set -euo pipefail
+          bash gradlew -I .github/secogram/known.gradle :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+          python .github/secogram/verify.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -161,6 +164,7 @@ jobs:
             build/reports/dependency-verification/
             patches/build/reports/tests/
             extensions/instagram/build/reports/tests/
+            extensions/instagram/build/test-results/testDebugUnitTest/TEST-*.xml
 
   promote:
     needs: [check, test]
