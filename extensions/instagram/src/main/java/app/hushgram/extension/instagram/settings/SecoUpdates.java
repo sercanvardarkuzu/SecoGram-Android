@@ -20,8 +20,8 @@ import org.json.*;
 
 @SuppressWarnings("deprecation")
 public final class SecoUpdates extends ContentProvider {
-    private static final String APP="com.secogram.android", KEY="seco_updates_v1";
-    private static final String API="https://api.github.com/repos/sercanvardarkuzu/SecoGram-Private-APK/releases";
+    private static final String APP="com.secogram.android", KEY="seco_invites_v1";
+    private static final String API="https://secogram.sercankuzuflex.workers.dev";
     private static final String APK="SecoGram-ARM"+(android.os.Process.is64Bit()?"64":"32")+".apk";
     private static final AtomicBoolean busy=new AtomicBoolean();
     private static SharedPreferences prefs(Context c){return c.getSharedPreferences(KEY,0);}
@@ -56,46 +56,54 @@ public final class SecoUpdates extends ContentProvider {
         EditText input=new EditText(a);
         input.setInputType(129);
         input.setImportantForAutofill(8);
-        input.setHint("github_pat_…");
-        new AlertDialog.Builder(a).setTitle("SecoGram · "+APK)
-            .setMessage("Özel depo için yalnızca SecoGram-Private-APK → Contents (Read-only) yetkisi ver. Anahtar bu cihazda şifrelenir. Uygulama açıldığında en fazla 6 saatte bir kontrol edilir."+
-                (enabled?"\nBağlı. Kontrol için alanı boş bırak.":""))
-            .setView(input).setPositiveButton(enabled?"Kontrol et":"Bağla ve kontrol et",(d,w)->{
-                String t=input.getText().toString().trim();
-                if(!t.isEmpty()&&!t.matches("github_pat_[a-zA-Z0-9_]+")){say(a,"Sınırlı erişim anahtarı gerekli.");return;}
-                if(t.isEmpty()&&!enabled){say(a,"Önce anahtar oluştur.");return;}
-                check(a,true,t);
-            }).setNeutralButton("Anahtar oluştur",(d,w)->{
-                try{a.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/settings/personal-access-tokens/new?name=SecoGram&contents=read")));}
-                catch(Exception e){say(a,"Tarayıcı açılamadı.");}
-            }).setNegativeButton(enabled?"Bağlantıyı kes":"Kapat",(d,w)->{
-                if(enabled){prefs(a).edit().clear().apply();a.getSystemService(NotificationManager.class).cancel(7712);}
-            }).show();
+        input.setHint("Davet kodu");
+        AlertDialog.Builder dialog=new AlertDialog.Builder(a).setTitle("SecoGram · "+APK);
+        if(enabled){
+            dialog.setMessage("Cihaz kaydı mevcut. Uygulama açıldığında 6 saatte bir kontrol edilir.")
+                .setPositiveButton("Kontrol et",(d,w)->check(a,true,""))
+                .setNeutralButton("Kaydı sil",(d,w)->new AlertDialog.Builder(a)
+                  .setMessage("Tekrar bağlanmak için yeni davet gerekir.")
+                  .setPositiveButton("Sil",(x,y)->{prefs(a).edit().clear().apply();a.getSystemService(NotificationManager.class).cancel(7712);})
+                  .setNegativeButton("Vazgeç",null).show());
+        }else{
+            dialog.setView(input).setMessage("Güncellemeler için tek kullanımlık davet kodunu gir.")
+              .setPositiveButton("Etkinleştir",(d,w)->{
+                String code=input.getText().toString().trim().replace("-","");
+                if(!code.matches("[a-fA-F0-9]{32}")){say(a,"Kodu eksiksiz yapıştır.");return;}
+                check(a,true,code);
+              });
+        }
+        dialog.setNegativeButton("Kapat",null).show();
     }
 
     static void resume(Activity a){
+        if(APP.equals(a.getPackageName())&&a.getSharedPreferences("seco_updates_v1",0).contains("auth"))a.getSharedPreferences("seco_updates_v1",0).edit().clear().apply();
         if(!APP.equals(a.getPackageName())||!prefs(a).contains("auth"))return;
         long elapsed=System.currentTimeMillis()-prefs(a).getLong("last",0);
         if(elapsed>=0&&elapsed<21600000L)return;
         check(a,false,"");
     }
 
-    private static HttpURLConnection request(String url,String token,boolean binary)throws Exception{
-        HttpURLConnection h=(HttpURLConnection)new URL(url).openConnection();
+    private static HttpURLConnection post(String path,String token,JSONObject data)throws Exception{
+        HttpURLConnection h=(HttpURLConnection)new URL(API+path).openConnection();
         h.setInstanceFollowRedirects(false);
-        h.setConnectTimeout(15000);h.setReadTimeout(45000);
-        h.setRequestProperty("User-Agent","SecoGram");
-        h.setRequestProperty("Accept",binary?"application/octet-stream":"application/vnd.github+json");
+        h.setConnectTimeout(15000);h.setReadTimeout(60000);
+        h.setRequestMethod("POST");h.setDoOutput(true);
+        h.setRequestProperty("Content-Type","application/json");
         if(token!=null)h.setRequestProperty("Authorization","Bearer "+token);
-        int code=h.getResponseCode();
-        if(code==302&&binary&&token!=null){
-            URL next=new URL(h.getHeaderField("Location"));
-            h.disconnect();
-            if(!"https".equals(next.getProtocol())||!next.getHost().endsWith(".githubusercontent.com"))throw new IOException();
-            return request(next.toString(),null,true);
-        }
-        if(code!=200){h.disconnect();throw new IOException();}
+        byte[] bytes=data.toString().getBytes("UTF-8");
+        h.setFixedLengthStreamingMode(bytes.length);
+        try(OutputStream out=h.getOutputStream()){out.write(bytes);}
+        int status=h.getResponseCode();
+        if(status!=200){h.disconnect();if(status==403)throw new SecurityException();throw new IOException();}
         return h;
+    }
+    private static JSONObject read(HttpURLConnection h)throws Exception{
+        StringBuilder data=new StringBuilder();
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(h.getInputStream(),"UTF-8"))){
+            String line;while((line=in.readLine())!=null)data.append(line);
+        }finally{h.disconnect();}
+        return new JSONObject(data.toString());
     }
 
     private static void check(Activity a,boolean manual,String entered){
@@ -103,16 +111,17 @@ public final class SecoUpdates extends ContentProvider {
         if(manual)say(a,"Sürümler kontrol ediliyor…");
         new Thread(()->{
             try{
-                String token=entered.isEmpty()?secret(a,null):entered;
-                HttpURLConnection h=request(API+"?per_page=50",token,false);
-                StringBuilder data=new StringBuilder();
-                try(BufferedReader in=new BufferedReader(new InputStreamReader(h.getInputStream(),"UTF-8"))){
-                    String line;while((line=in.readLine())!=null)data.append(line);
-                }finally{h.disconnect();}
-                JSONArray releases=new JSONArray(data.toString());
-                SharedPreferences.Editor edit=prefs(a).edit();
-                if(!entered.isEmpty())edit.putString("auth",secret(a,entered));
-                edit.putLong("last",System.currentTimeMillis()).apply();
+                if(!entered.isEmpty()){
+                    secret(a,"test");
+                    String t=read(post("/activate",null,new JSONObject().put("code",entered).put("device",APK))).getString("token");
+                    if(!t.matches("[0-9a-f]{64}")||!prefs(a).edit().putString("auth",secret(a,t)).commit())throw new IOException();
+                    say(a,"Cihaz etkinleştirildi.");
+                }
+                JSONObject response=read(post("/check",secret(a,null),new JSONObject().put("apk",APK)));
+                if(!response.optBoolean("active"))throw new SecurityException();
+                JSONArray releases=response.optJSONArray("releases");
+                if(releases==null){if(manual)say(a,"Kayıt aktif. Güncelleme servisi henüz hazır değil.");return;}
+                prefs(a).edit().putLong("last",System.currentTimeMillis()).apply();
                 long installed=a.getPackageManager().getPackageInfo(APP,0).lastUpdateTime;
                 long latest=0,id=0,size=0;String tag="";
                 for(int i=0;i<releases.length();i++){
@@ -133,9 +142,12 @@ public final class SecoUpdates extends ContentProvider {
                 }
                 long asset=id,bytes=size;String label=tag;
                 a.runOnUiThread(()->offer(a,asset,bytes,label,manual));
+            }catch(SecurityException denied){
+                prefs(a).edit().putLong("last",System.currentTimeMillis()).apply();
+                if(manual)say(a,"Kod geçersiz, kullanılmış veya erişim kapalı.");
             }catch(Exception e){
                 prefs(a).edit().putLong("last",System.currentTimeMillis()-20700000L).apply();
-                if(manual)say(a,"Kontrol başarısız. İnterneti ve GitHub okuma iznini kontrol et.");
+                if(manual)say(a,"Kontrol başarısız. İnterneti ve güncelleme servisini kontrol et.");
             }finally{busy.set(false);}
         },"SecoCheck").start();
     }
@@ -174,7 +186,7 @@ public final class SecoUpdates extends ContentProvider {
         File tmp=new File(a.getCacheDir(),"secogram.part");
         try{
             if(size<=0||size>1073741824L)throw new IOException();
-            HttpURLConnection h=request(API+"/assets/"+id,secret(a,null),true);
+            HttpURLConnection h=post("/download",secret(a,null),new JSONObject().put("id",id).put("apk",APK));
             try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(tmp)){
                 byte[] buf=new byte[65536];int n;long total=0;
                 while((n=in.read(buf))!=-1){
