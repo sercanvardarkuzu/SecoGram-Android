@@ -59,6 +59,16 @@ final class AboutCategory {
                 return true;
             });
             about.addPreference(mark(updates, SettingsIcons.UPDATES));
+            Preference notes = new Row(context);
+            notes.setKey("secogram_notes");
+            notes.setPersistent(false);
+            notes.setTitle("Sürüm ve hata notları");
+            notes.setSummary("Yüklü sürüm · HushGram değişiklikleri ve test sonuçları");
+            notes.setOnPreferenceClickListener(p -> {
+                SecoUpdates.notes(page.getActivity());
+                return true;
+            });
+            about.addPreference(mark(notes, SettingsIcons.ABOUT));
         }
 
         Preference source = new Row(context);

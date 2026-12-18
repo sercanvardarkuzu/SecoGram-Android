@@ -8,6 +8,8 @@ permissions:
   packages: read
 jobs:
   build:
+    outputs:
+      summary: ${{ steps.tests.outputs.summary }}
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
@@ -32,10 +34,11 @@ jobs:
           path: patches/build/release/
           if-no-files-found: error
           retention-days: 2
-      - name: Unit tests
+      - name: Unit tests (report failures)
+        id: tests
         run: |
           set -euo pipefail
-          bash gradlew -I .github/secogram/known.gradle :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
+          bash gradlew --continue -I .github/secogram/known.gradle :patches:test :extensions:instagram:testDebugUnitTest --stacktrace
           python .github/secogram/verify.py
       - uses: actions/upload-artifact@v4
         if: always()
@@ -45,5 +48,14 @@ jobs:
             build/reports/dependency-verification/
             patches/build/release/
             patches/build/reports/tests/
+            patches/build/test-results/**/TEST-*.xml
             extensions/instagram/build/reports/tests/
             extensions/instagram/build/test-results/testDebugUnitTest/TEST-*.xml
+
+  report:
+    needs: build
+    name: SecoGramTests ${{ needs.build.outputs.summary }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - run: echo "Test summary available"

@@ -50,6 +50,17 @@ public final class SecoUpdates extends ContentProvider {
         return new String(cipher.doFinal(Base64.decode(parts[1],2)),"UTF-8");
     }
 
+    static void notes(Activity a){
+        if(a==null||!alive(a))return;
+        String encoded="SECOGRAM_RELEASE_NOTES_B64";
+        String message="Bu önizleme için sürüm raporu bulunmuyor.";
+        if(!encoded.startsWith("SECOGRAM_")){
+            message=new String(Base64.decode(encoded,Base64.DEFAULT),java.nio.charset.StandardCharsets.UTF_8);
+        }
+        new AlertDialog.Builder(a).setTitle("Sürüm ve hata notları")
+            .setMessage(message).setPositiveButton("Kapat",null).show();
+    }
+
     static void menu(Activity a){
         if(a==null||!alive(a))return;
         boolean enabled=prefs(a).contains("auth");

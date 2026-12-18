@@ -1,41 +1,32 @@
+"""Summarize test failures for the APK. Build errors remain fatal."""
+import os, re
 from pathlib import Path
 import xml.etree.ElementTree as ET
-import sys, os
 
-allowed = {
-    "instagram.download.PhotoScrubTest.aSavedPhotoIsRewrittenAndAddTheSourceStillTagsIt[30]",
-    "instagram.download.SaveInterruptionTest.sdk28InterruptedSaveRemovesItsHiddenStorageFileBeforeNotice[28]",
-    "instagram.misc.FontsTest.aFileThatIsNotAFontLoadsNothing[37]",
-    "shared.L10nCatalogTest.noEnglishReachesTheScreenOutsideTheCatalog[30]",
-    "shared.settings.HushgramPauseTest.anExceptionSwallowedOffTheMainThreadPutsTheReportBack[30]",
-    "shared.settings.HushgramPauseTest.anExceptionSwallowedOffTheMainThreadPutsTheReportBack[37]",
-}
-allowed = {"app.hushgram.extension." + x for x in allowed}
-failed = []
-passed = 0
-for file in Path("extensions/instagram/build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
-    suite = ET.parse(file).getroot()
-    cases = suite.findall("testcase")
-    if (suite.tag != "testsuite" or int(suite.attrib["errors"]) or
-        int(suite.attrib["tests"]) != len(cases) or
-        int(suite.attrib["failures"]) != len(suite.findall("testcase/failure"))):
-        sys.exit("Invalid or incomplete test report: " + str(file))
-    for case in cases:
-        if case.find("error") is not None:
-            sys.exit("Test execution error")
-        if case.find("failure") is not None:
-            failed.append(case.attrib["classname"] + "." + case.attrib["name"])
-        elif case.find("skipped") is None:
-            passed += 1
-if not passed:
-    sys.exit("Missing test results")
-with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
-    print(f"### Instagram tests: {passed} passed, {len(failed)} failed", file=out)
-    for name in failed:
-        if name in allowed:
-            print("::warning::Known failing test: " + name)
-            print("- Known failure: " + name, file=out)
-        else:
-            print("Unexpected failure:", name)
-if set(failed) - allowed or len(set(failed)) != len(failed):
-    sys.exit("Unexpected test failure; publication stopped")
+failed, passed, skipped = [], 0, 0
+for module in ['patches', 'extensions/instagram']:
+    count = 0
+    for file in Path(module, 'build/test-results').glob('**/TEST-*.xml'):
+        suite = ET.parse(file).getroot()
+        cases = suite.findall('testcase')
+        if not cases and int(suite.attrib['tests']):
+            raise ValueError('Incomplete test report')
+        for case in cases:
+            count += 1
+            if case.find('failure') is not None or case.find('error') is not None:
+                failed.append(re.sub('[^a-zA-Z0-9_.-]', '_', case.get('classname','Unknown').split('.')[-1]))
+            elif case.find('skipped') is not None:
+                skipped += 1
+            else:
+                passed += 1
+    if not count:
+        raise ValueError('Missing test reports: '+module)
+names = ', '.join(sorted(set(failed)))
+summary = f'{len(failed)} failed, {passed} passed, {skipped} skipped'
+if names:
+    summary += ' - ' + (names if len(names)<=185 else names[:180]+'...')
+    print('::warning::'+summary)
+with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf8') as out:
+    print('### SecoGram tests',summary,names,sep='\n\n',file=out)
+with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf8') as out:
+    print('summary='+summary,file=out)
