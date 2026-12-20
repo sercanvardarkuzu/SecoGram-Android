@@ -106,7 +106,7 @@ public final class SecoUpdates extends ContentProvider {
         h.setFixedLengthStreamingMode(bytes.length);
         try(OutputStream out=h.getOutputStream()){out.write(bytes);}
         int status=h.getResponseCode();
-        if(status!=200){h.disconnect();if(status==403)throw new SecurityException();throw new IOException();}
+        if(status!=200){h.disconnect();if(status==403)throw new SecurityException("HTTP 403");throw new IOException("HTTP "+status);}
         return h;
     }
     private static JSONObject read(HttpURLConnection h)throws Exception{
@@ -179,47 +179,136 @@ public final class SecoUpdates extends ContentProvider {
             }catch(Exception ignored){}
         }
         if(!alive(a)||(!manual&&!a.hasWindowFocus()))return;
+        boolean cached=ready(a,id,size);
         new AlertDialog.Builder(a).setTitle(title).setMessage(APK+" · "+size/1048576+" MB")
-            .setNegativeButton("Sonra",null).setPositiveButton("İndir ve kur",(d,w)->{
-                if(!a.getPackageManager().canRequestPackageInstalls()){
-                    say(a,"Bu kaynağa izin verip tekrar kontrol et.");
-                    try{a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+APP)));}
-                    catch(Exception e){say(a,"Android ayarlarından yükleme iznini aç.");}
-                    return;
-                }
-                if(!busy.compareAndSet(false,true))return;
-                say(a,"İndiriliyor. SecoGram’ı açık tut.");
-                new Thread(()->download(a,id,size),"SecoDownload").start();
-            }).show();
+            .setNegativeButton("Sonra",null)
+            .setPositiveButton(cached?"Kurulumu aç":"İndir ve kur",(d,w)->startDownload(a,id,size)).show();
     }
 
-    private static void download(Activity a,long id,long size){
-        File tmp=new File(a.getCacheDir(),"secogram.part");
+    private static boolean ready(Activity a,long id,long size){
+        return size>0 && prefs(a).getLong("readyAsset",-1)==id && file(a).length()==size;
+    }
+
+    private static void startDownload(Activity a,long id,long size){
+        if(!alive(a)||!prefs(a).contains("auth"))return;
+        if(!a.getPackageManager().canRequestPackageInstalls()){
+            say(a,"Bu kaynağa izin verip tekrar kontrol et.");
+            try{a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+APP)));}
+            catch(Exception e){say(a,"Android ayarlarından yükleme iznini aç.");}
+            return;
+        }
+        if(!busy.compareAndSet(false,true)){say(a,"İşlem devam ediyor.");return;}
+        ProgressDialog dialog=new ProgressDialog(a);
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setTitle("SecoGram güncellemesi");
+        dialog.setMessage(ready(a,id,size)?"APK doğrulanıyor…":"Bağlanıyor…");
+        dialog.setMax(100);
+        dialog.setCancelable(false);
+        AtomicBoolean cancelled=new AtomicBoolean();
+        dialog.setButton(DialogInterface.BUTTON_NEGATIVE,"İptal",(d,w)->cancelled.set(true));
         try{
-            if(size<=0||size>1073741824L)throw new IOException();
-            HttpURLConnection h=post("/download",secret(a,null),new JSONObject().put("id",id).put("apk",APK));
-            try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(tmp)){
-                byte[] buf=new byte[65536];int n;long total=0;
-                while((n=in.read(buf))!=-1){
-                    total+=n;if(total>size)throw new IOException();
-                    out.write(buf,0,n);
-                }
-                if(total!=size)throw new IOException();
-            }finally{h.disconnect();}
+            dialog.show();
+            new Thread(()->download(a,id,size,dialog,cancelled),"SecoDownload").start();
+        }catch(RuntimeException e){
+            busy.set(false);
+            if(dialog.isShowing())dialog.dismiss();
+            say(a,"İndirme başlatılamadı.");
+        }
+    }
+
+    private static void download(Activity a,long id,long size,ProgressDialog dialog,AtomicBoolean cancelled){
+        File tmp=new File(a.getCacheDir(),"secogram-part.apk");
+        String stage="Sunucuya bağlanılamadı";
+        String failure=null;
+        try{
+            if(size<=0||size>1073741824L)throw new IOException("Geçersiz dosya boyutu");
+            boolean cached=ready(a,id,size);
+            if(!cached){
+                HttpURLConnection h=post("/download",secret(a,null),new JSONObject().put("id",id).put("apk",APK));
+                stage="İndirme tamamlanamadı. Bağlantıyı ve boş alanı kontrol et";
+                try(InputStream in=h.getInputStream();OutputStream out=new FileOutputStream(tmp)){
+                    byte[] buf=new byte[65536];int n,last=-1;long total=0;
+                    while((n=in.read(buf))!=-1){
+                        if(cancelled.get())return;
+                        total+=n;if(total>size)throw new IOException();
+                        out.write(buf,0,n);
+                        int percent=(int)(100L*total/size);
+                        if(percent!=last){
+                            last=percent;
+                            String msg=java.lang.String.format(java.util.Locale.getDefault(),"Kalan %.1f MB",(size-total)/1048576.0);
+                            a.runOnUiThread(()->{
+                                if(alive(a)&&dialog.isShowing()){dialog.setProgress(percent);dialog.setMessage(msg);}
+                            });
+                        }
+                    }
+                    if(total!=size)throw new EOFException();
+                }finally{h.disconnect();}
+            }
+            if(cancelled.get())return;
+            a.runOnUiThread(()->{
+                if(alive(a)&&dialog.isShowing()){dialog.setProgress(100);dialog.setMessage("APK doğrulanıyor…");}
+            });
+            stage="Android APK dosyasını okuyamadı";
             PackageManager pm=a.getPackageManager();
             PackageInfo local=pm.getPackageInfo(APP,PackageManager.GET_SIGNING_CERTIFICATES);
-            PackageInfo next=pm.getPackageArchiveInfo(tmp.getPath(),PackageManager.GET_SIGNING_CERTIFICATES);
-            if(next==null||!APP.equals(next.packageName)||next.getLongVersionCode()<local.getLongVersionCode()
-                ||!java.util.Arrays.equals(local.signingInfo.getApkContentsSigners(),next.signingInfo.getApkContentsSigners())
-                ||!prefs(a).contains("auth")||!tmp.renameTo(file(a)))throw new IOException();
+            File candidate=cached?file(a):tmp;
+            PackageInfo next=pm.getPackageArchiveInfo(candidate.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+            if(next==null)throw new IOException();
+            stage="Paket adı SecoGram ile eşleşmiyor";
+            if(!APP.equals(next.packageName))throw new IOException();
+            stage="İndirilen sürüm kurulu sürümden eski";
+            if(next.getLongVersionCode()<local.getLongVersionCode())throw new IOException();
+            stage="APK imzası kurulu SecoGram ile eşleşmiyor";
+            if(local.signingInfo==null||next.signingInfo==null
+                ||local.signingInfo.getApkContentsSigners()==null||local.signingInfo.getApkContentsSigners().length==0
+                ||!java.util.Arrays.equals(local.signingInfo.getApkContentsSigners(),next.signingInfo.getApkContentsSigners()))
+                throw new IOException();
+            stage="Cihaz kaydı bulunamadı";
+            if(!prefs(a).contains("auth"))throw new IOException();
+            if(!cached){
+                stage="APK kaydedilemedi";
+                if(!tmp.renameTo(file(a)))throw new IOException();
+                prefs(a).edit().putLong("readyAsset",id).apply();
+            }
+        }catch(Exception e){
+            prefs(a).edit().remove("readyAsset").apply();
+            String detail=String.valueOf(e.getMessage());
+            failure=stage+" ("+(detail.matches("HTTP [0-9]{3}")?detail:e.getClass().getSimpleName())+")";
+        }finally{
+            tmp.delete();
+            busy.set(false);
+            String error=failure;
             a.runOnUiThread(()->{
+                if(!alive(a))return;
+                boolean focused=dialog.isShowing()&&dialog.getWindow()!=null&&dialog.getWindow().getDecorView().hasWindowFocus();
+                if(dialog.isShowing())dialog.dismiss();
+                if(cancelled.get()||!prefs(a).contains("auth"))return;
+                if(error!=null){
+                    new AlertDialog.Builder(a).setTitle("Güncelleme durdu").setMessage(error)
+                        .setPositiveButton("Tekrar dene",(d,w)->startDownload(a,id,size))
+                        .setNegativeButton("Kapat",null).show();
+                    return;
+                }
+                boolean foreground=a.hasWindowFocus()||focused;
+                new AlertDialog.Builder(a).setTitle("APK doğrulandı")
+                    .setMessage("Android ekranında güncellemeyi onayla. Ekran açılmazsa aşağıdan tekrar deneyebilirsin.")
+                    .setPositiveButton("Kurulumu aç",(d,w)->startDownload(a,id,size))
+                    .setNegativeButton("Kapat",null).show();
+                if(!foreground)return;
                 try{
-                    a.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri(),"application/vnd.android.package-archive")
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-                }catch(Exception e){say(a,"Android yükleyicisi açılamadı.");}
+                    Uri source=uri();
+                    Intent install=new Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(source,"application/vnd.android.package-archive")
+                        .setClipData(ClipData.newRawUri("SecoGram",source))
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    a.startActivity(install);
+                }catch(RuntimeException e){
+                    new AlertDialog.Builder(a).setTitle("Android yükleyicisi açılamadı")
+                        .setMessage("SecoGram için bilinmeyen uygulama yükleme iznini kontrol et. ("+e.getClass().getSimpleName()+")")
+                        .setPositiveButton("Tamam",null).show();
+                }
             });
-        }catch(Exception e){say(a,"İndirme veya paket doğrulaması başarısız. Kurulum durduruldu.");}
-        finally{tmp.delete();busy.set(false);}
+        }
     }
 
     @Override public boolean onCreate(){return true;}
