@@ -299,8 +299,8 @@ public final class SecoUpdates extends ContentProvider {
                     Uri source=uri();
                     Intent install=new Intent(Intent.ACTION_VIEW)
                         .setDataAndType(source,"application/vnd.android.package-archive")
-                        .setClipData(ClipData.newRawUri("SecoGram",source))
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    install.setClipData(ClipData.newRawUri("SecoGram",source));
                     a.startActivity(install);
                 }catch(RuntimeException e){
                     new AlertDialog.Builder(a).setTitle("Android yükleyicisi açılamadı")
