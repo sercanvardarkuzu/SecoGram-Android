@@ -95,6 +95,7 @@ public class GlassScreensTest {
 
     @After
     public void restore() {
+        BlurCheck.setForTests(null);
         GlassTabBar.idForTests(GlassScreens.HOME_BAR, null);
         GlassTabBar.idForTests(GlassScreens.HOME_ROWS[0], null);
         GlassTabBar.idForTests(GlassScreens.HOME_ROWS[1], null);
@@ -541,6 +542,24 @@ public class GlassScreensTest {
         assertNull(GlassScreens.edgeForTests(page));
     }
 
+    /** On the GPU, but where a blur draws nothing (#1210), the edges are the soft shade. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = 33)
+    public void aPhoneWhoseBlurDrawsNothingGetsTheSoftShade() {
+        GlassScreens.gpuForTests = true;
+        BlurCheck.setForTests(false);
+        FrameLayout page = new FrameLayout(activity);
+        root.addView(page, new FrameLayout.LayoutParams(MATCH, MATCH));
+        layout();
+
+        GlassScreens.frost(page, 80, 300);
+        GlassScreens.Edge edge = GlassScreens.edgeForTests(page);
+        assertFalse(edge.blurs);
+        assertFalse(edge.effectSet);
+        assertNotNull(edge.shade);
+    }
+
     /** On Android 12 and newer, on the GPU, the edges are the view's own blur; a SurfaceView in it keeps the shade. */
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -672,7 +691,8 @@ public class GlassScreensTest {
     /**
      * On Android 12 and newer, on the GPU, the screen behind a sheet blurs, but not one holding a feed video's surface.
      * Over the blur the sheet keeps {@link GlassScreens#SHEET_ALPHA}, firm enough to read; over a sharp video it's
-     * nearly solid (#1070).
+     * nearly solid (#1070). Instagram keeps an empty dimmer beside the holder, which isn't the screen, and the blur
+     * starts at the sheet's top and moves with it, so a reel above its comments stays sharp.
      */
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -685,14 +705,25 @@ public class GlassScreensTest {
         FrameLayout sheet = new FrameLayout(activity);
         sheet.setBackgroundColor(0xff121212);
         holder.addView(sheet, new FrameLayout.LayoutParams(MATCH, 1200));
+        FrameLayout dimmer = new FrameLayout(activity);
+        FrameLayout container = new FrameLayout(activity);
+        container.addView(dimmer, new FrameLayout.LayoutParams(MATCH, MATCH));
+        container.addView(holder, new FrameLayout.LayoutParams(MATCH, MATCH));
         root.addView(screen, new FrameLayout.LayoutParams(MATCH, MATCH));
-        root.addView(holder, new FrameLayout.LayoutParams(MATCH, MATCH));
+        root.addView(container, new FrameLayout.LayoutParams(MATCH, MATCH));
         layout();
+        sheet.setTranslationY(300f);
         GlassScreens.sheetHolderForTests(holder);
         Settings.GLASS_SHEETS.save(true);
 
         GlassScreens.sheetsForTests();
         assertEquals(1, GlassScreens.blurredBehindForTests());
+        int[] at = new int[2];
+        screen.getLocationInWindow(at);
+        assertEquals("the screen, from the sheet's top down", at[1] + 300, GlassScreens.blurredFromForTests(screen));
+        sheet.setTranslationY(120f);
+        GlassScreens.sheetsForTests();
+        assertEquals("dragged up", at[1] + 120, GlassScreens.blurredFromForTests(screen));
         assertEquals("over the blur", GlassScreens.SHEET_ALPHA, Color.alpha(colour(sheet)));
         assertTrue("readable over a busy post (#1070)", Color.alpha(colour(sheet)) >= 0xd8);
         Settings.GLASS_SHEETS.save(false);
